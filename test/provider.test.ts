@@ -1,12 +1,10 @@
 // The provider through the real OpenClaw SDK (cache, guarded fetch, content wrapping) with fetch mocked.
 // Nothing here reaches the network: every request must hit the fetch mock.
-import { readFileSync } from "node:fs";
 import type { MockInstance } from "vitest";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createClawifiWebSearchProvider } from "../web-search-contract-api.js";
 import { PLUGIN_VERSION } from "../src/version.js";
 
-const keylessFixture = readFileSync(new URL("./fixtures/keyless-search.json", import.meta.url), "utf8");
 const KEY = "clawifi_live_fixture_key";
 let fetchMock: MockInstance<typeof fetch>;
 let unique = 0;
@@ -55,54 +53,20 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("searches without a key through the MCP endpoint and wraps the results as untrusted", async () => {
-  fetchMock.mockImplementation(async () => new Response(keylessFixture));
-  const query = freshQuery("keyless");
-  const payload = await tool().execute({ query, count: 2 });
-
-  expect(fetchMock).toHaveBeenCalledOnce();
-  const request = lastRequest();
-  expect(request.url).toBe("https://api.clawifi.dev/mcp");
-  expect(request.headers.get("authorization")).toBeNull();
-  expect(request.headers.get("x-clawifi-client")).toBe(`clawifi-openclaw/${PLUGIN_VERSION}`);
-  expect(request.headers.get("user-agent")).toBe(`clawifi-openclaw/${PLUGIN_VERSION}`);
-  expect(request.body).toMatchObject({ method: "tools/call", params: { name: "search_free", arguments: { query } } });
-
-  expect(payload).toMatchObject({
-    query,
-    provider: "clawifi",
-    mode: "keyless",
-    count: 2,
-    externalContent: { untrusted: true, source: "web_search", provider: "clawifi", wrapped: true },
-  });
-  const results = payload.results as Json[];
-  expect(results).toHaveLength(2);
-  expect(results[0]?.url).toBe("https://docs.openclaw.ai/plugins/sdk-provider-plugins/media-and-search");
-  expect(results[0]?.siteName).toBe("docs.openclaw.ai");
-  expect(String(results[0]?.title)).toContain("Provider media and search - OpenClaw");
-  expect(String(results[0]?.title)).toMatch(/EXTERNAL_UNTRUSTED_CONTENT/);
-  expect(String(results[0]?.description)).toMatch(/EXTERNAL_UNTRUSTED_CONTENT/);
-  expect(payload.notice).toBeUndefined();
-
-  // the default count (5) is above the keyless maximum, but nobody asked for 5: no notice
-  const byDefault = await tool().execute({ query: freshQuery("keyless default count") });
-  expect(byDefault).toMatchObject({ mode: "keyless", count: 3 });
-  expect(byDefault.notice).toBeUndefined();
-});
-
-it("says so when a keyless search could not apply filters or the asked count", async () => {
-  fetchMock.mockImplementation(async () => new Response(keylessFixture));
-  const payload = await tool().execute({
-    query: freshQuery("keyless filters"),
-    count: 8,
-    freshness: "week",
-    include_domains: ["docs.openclaw.ai"],
-  });
-  expect(payload.count).toBe(3);
-  expect(payload.ignoredFilters).toEqual(["freshness", "include_domains"]);
-  expect(String(payload.notice)).toMatch(/at most 3 results/);
-  expect(String(payload.notice)).toMatch(/freshness, include_domains/);
-  expect(String(payload.notice)).toContain("utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin");
+it("asks for a key and makes no request when none is set", async () => {
+  // the check comes first: a missing key is reported whatever the other arguments are
+  for (const extra of [{}, { count: 8, freshness: "week" }, { freshness: "decade" }]) {
+    const payload = await tool().execute({ query: freshQuery("no key"), ...extra });
+    expect(payload.error).toBe("missing_clawifi_api_key");
+    expect(payload.docs).toBe("https://clawifi.dev/docs/search");
+    expect(payload.results).toBeUndefined();
+    const message = String(payload.message);
+    expect(message).toContain("CLAWIFI_API_KEY");
+    expect(message).toContain("plugins.entries.clawifi.config.webSearch.apiKey");
+    expect(message).toContain("1,000 credits a month and needs no card");
+    expect(message).toContain("https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin");
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("searches with a configured key over REST, sending filters and the default count", async () => {
@@ -124,6 +88,8 @@ it("searches with a configured key over REST, sending filters and the default co
   const request = lastRequest();
   expect(request.url).toBe("https://api.clawifi.dev/search/free");
   expect(request.headers.get("authorization")).toBe(`Bearer ${KEY}`);
+  expect(request.headers.get("x-clawifi-client")).toBe(`clawifi-openclaw/${PLUGIN_VERSION}`);
+  expect(request.headers.get("user-agent")).toBe(`clawifi-openclaw/${PLUGIN_VERSION}`);
   expect(request.body).toEqual({
     query,
     max_results: 5,
@@ -133,10 +99,18 @@ it("searches with a configured key over REST, sending filters and the default co
     country: "us",
     language: "en",
   });
-  expect(payload).toMatchObject({ mode: "keyed", count: 1, creditsCharged: 1 });
+  expect(payload).toMatchObject({
+    query,
+    provider: "clawifi",
+    mode: "keyed",
+    count: 1,
+    creditsCharged: 1,
+    externalContent: { untrusted: true, source: "web_search", provider: "clawifi", wrapped: true },
+  });
   expect((payload.results as Json[])[0]).toMatchObject({ url: "https://one.test/a", published: "2026-11-20", siteName: "one.test" });
-  expect(payload.notice).toBeUndefined();
-  expect(payload.ignoredFilters).toBeUndefined();
+  const [first] = payload.results as Json[];
+  expect(String(first?.title)).toMatch(/EXTERNAL_UNTRUSTED_CONTENT/);
+  expect(String(first?.description)).toMatch(/EXTERNAL_UNTRUSTED_CONTENT/);
   expect(JSON.stringify(payload)).not.toContain(KEY);
 });
 
@@ -148,16 +122,13 @@ it("reads the key from CLAWIFI_API_KEY when none is configured", async () => {
   expect(payload).toMatchObject({ mode: "keyed", count: 0, results: [] });
 });
 
-it("never sends the shared tools.web.search.apiKey, which may be another provider's key", async () => {
-  fetchMock.mockImplementation(async () => new Response(keylessFixture));
+it("never uses the shared tools.web.search.apiKey, which may be another provider's key", async () => {
   const payload = await tool({ searchConfig: { apiKey: "brave-or-other-provider-key" } }).execute({
     query: freshQuery("foreign key"),
   });
-  const request = lastRequest();
-  expect(request.url).toBe("https://api.clawifi.dev/mcp");
-  expect(request.headers.get("authorization")).toBeNull();
-  expect(JSON.stringify(request.body)).not.toContain("brave-or-other-provider-key");
-  expect(payload.mode).toBe("keyless");
+  expect(payload.error).toBe("missing_clawifi_api_key");
+  expect(JSON.stringify(payload)).not.toContain("brave-or-other-provider-key");
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("uses tools.web.search.maxResults as the default count and caps count at 10", async () => {
@@ -169,10 +140,8 @@ it("uses tools.web.search.maxResults as the default count and caps count at 10",
 });
 
 it("answers a repeated search from the host cache, per credential", async () => {
-  fetchMock.mockImplementation(async (_url, init) =>
-    new Headers(init?.headers).has("authorization")
-      ? Response.json(keyedBody([{ url: "https://keyed.test/", title: "Keyed" }]))
-      : new Response(keylessFixture),
+  fetchMock.mockImplementation(async () =>
+    Response.json(keyedBody([{ url: "https://keyed.test/", title: "Keyed", snippet: "text" }])),
   );
   const args = { query: freshQuery("cache") };
   const first = await tool({ apiKey: KEY }).execute(args);
@@ -184,9 +153,9 @@ it("answers a repeated search from the host cache, per credential", async () => 
   expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(otherKey.cached).toBeUndefined();
 
-  const keyless = await tool().execute(args);
-  expect(fetchMock).toHaveBeenCalledTimes(3);
-  expect(keyless.mode).toBe("keyless");
+  // a cached answer never reaches a caller without a key
+  expect((await tool().execute(args)).error).toBe("missing_clawifi_api_key");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -211,18 +180,6 @@ it.each([
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
-it("turns a keyless limit into a hint to get a free key", async () => {
-  const text = "Keyless limit reached (Playground rate limit exceeded) retry_after=30";
-  fetchMock.mockImplementation(async () =>
-    Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }], isError: true } }),
-  );
-  const payload = await tool().execute({ query: freshQuery("keyless limit") });
-  expect(payload).toMatchObject({ error: "clawifi_keyless_limit", retryAfterSeconds: 30 });
-  expect(String(payload.message)).toMatch(/12 calls a minute and 50 a day/);
-  expect(String(payload.message)).toContain("https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin");
-  expect(String(payload.message)).toContain("CLAWIFI_API_KEY");
-});
-
 it("throws on a server error so the host reports a tool failure", async () => {
   fetchMock.mockImplementation(async () => Response.json({ error: { message: "Search is unavailable" } }, { status: 503 }));
   const failure = tool({ apiKey: KEY }).execute({ query: freshQuery("server error") });
@@ -235,14 +192,14 @@ it.each([
   [{ country: "usa" }, "invalid_country"],
   [{ language: "english" }, "invalid_language"],
 ])("refuses %o before any request", async (extra, error) => {
-  const payload = await tool().execute({ query: freshQuery("invalid"), ...extra });
+  const payload = await tool({ apiKey: KEY }).execute({ query: freshQuery("invalid"), ...extra });
   expect(payload.error).toBe(error);
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("refuses a missing or too long query before any request", async () => {
-  await expect(tool().execute({})).rejects.toThrow(/query/);
-  const payload = await tool().execute({ query: "x".repeat(501) });
+  await expect(tool({ apiKey: KEY }).execute({})).rejects.toThrow(/query/);
+  const payload = await tool({ apiKey: KEY }).execute({ query: "x".repeat(501) });
   expect(payload.error).toBe("query_too_long");
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -250,6 +207,6 @@ it("refuses a missing or too long query before any request", async () => {
 it("stops before the request when the call is already aborted", async () => {
   const controller = new AbortController();
   controller.abort();
-  await expect(tool().execute({ query: freshQuery("aborted") }, { signal: controller.signal })).rejects.toThrow();
+  await expect(tool({ apiKey: KEY }).execute({ query: freshQuery("aborted") }, { signal: controller.signal })).rejects.toThrow();
   expect(fetchMock).not.toHaveBeenCalled();
 });

@@ -1,7 +1,7 @@
 {
   "name": "@clawifi/openclaw-search",
-  "version": "0.1.0",
-  "description": "Clawifi web search provider plugin for OpenClaw. Works without an API key; a free key adds filters and more results.",
+  "version": "0.2.0",
+  "description": "Clawifi web search provider plugin for OpenClaw. Needs a Clawifi API key; a free account has 1,000 credits a month.",
   "license": "MIT",
   "author": "ReARC Labs Inc.",
   "homepage": "https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin",

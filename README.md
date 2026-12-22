@@ -4,54 +4,11 @@
 
 This is a third-party plugin, distributed through ClawHub and npm. It is not part of OpenClaw core.
 
-## Install
+## Get an API key
 
-```bash
-openclaw plugins install clawhub:clawifi/openclaw-search
-# or from npm
-openclaw plugins install npm:@clawifi/openclaw-search
-```
+The plugin needs a Clawifi API key. A free account has 1,000 credits a month and needs no card: [clawifi.dev](https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin). A search costs 1 credit, or 0 when nothing is found.
 
-OpenClaw asks you to accept the plugin's capabilities (it registers one web search provider); in a script, add `--accept-capabilities`.
-
-Then choose Clawifi as the search provider:
-
-```bash
-openclaw configure --section web
-```
-
-or set it in the config:
-
-```jsonc
-{
-  "tools": { "web": { "search": { "provider": "clawifi" } } }
-}
-```
-
-Check it:
-
-```bash
-openclaw infer web search --query "OpenClaw plugin SDK" --json
-```
-
-## Works without an API key
-
-The plugin searches with no key and no account. A free key lifts the limits.
-
-| | Without a key | With a key |
-| --- | --- | --- |
-| Results per search | up to 3 | up to 10 |
-| `freshness`, `include_domains`, `exclude_domains`, `country`, `language` | not applied | applied |
-| Limits | 12 searches a minute, 50 a day per address | your plan's limits |
-| Cost | free | 1 credit a search; 0 when nothing is found |
-
-A free account has 1,000 credits a month and needs no card: [clawifi.dev](https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin).
-
-When a search without a key asks for a filter or for more than 3 results, the search still runs and the answer says what was not applied (`ignoredFilters`, `notice`).
-
-## Add a key
-
-Either set the environment variable in the Gateway environment:
+Set the key in the Gateway environment:
 
 ```bash
 export CLAWIFI_API_KEY=clawifi_live_...
@@ -77,6 +34,36 @@ or store it in the plugin config (a SecretRef object works too):
 
 The plugin reads only its own key. The shared `tools.web.search.apiKey` is never sent to Clawifi.
 
+## Install
+
+```bash
+openclaw plugins install clawhub:clawifi/openclaw-search
+# or from npm
+openclaw plugins install npm:@clawifi/openclaw-search
+```
+
+OpenClaw asks you to accept the plugin's capabilities (it registers one web search provider); in a script, add `--accept-capabilities`.
+
+Then choose Clawifi as the search provider. This also asks for the key if none is set:
+
+```bash
+openclaw configure --section web
+```
+
+or set it in the config:
+
+```jsonc
+{
+  "tools": { "web": { "search": { "provider": "clawifi" } } }
+}
+```
+
+Check it:
+
+```bash
+openclaw infer web search --query "OpenClaw plugin SDK" --json
+```
+
 ## Tool parameters
 
 | Parameter | Type | Notes |
@@ -97,7 +84,7 @@ Problems the agent or operator can act on come back as a payload with `error`, `
 
 | `error` | Meaning |
 | --- | --- |
-| `clawifi_keyless_limit` | The keyless limit for this address is reached. Wait, or add a key |
+| `missing_clawifi_api_key` | No API key is set. No request was made |
 | `clawifi_invalid_api_key` | Clawifi refused the key |
 | `clawifi_out_of_credits` | The account has no credits left |
 | `clawifi_rate_limited` | The plan's rate limit is reached; `retryAfterSeconds` says how long to wait |
@@ -107,9 +94,8 @@ Server errors are thrown, so OpenClaw reports them as a failed tool call.
 
 ## What the plugin sends
 
-- Without a key: one `POST https://api.clawifi.dev/mcp` (the `search_free` tool) with the query.
-- With a key: one `POST https://api.clawifi.dev/search/free` with the query, the filters and the key as a Bearer token.
-- Both carry `User-Agent: clawifi-openclaw/<version>`. Nothing else about the machine, the user or the conversation is sent.
+- One `POST https://api.clawifi.dev/search/free` with the query, the filters and the key as a Bearer token.
+- It carries `User-Agent: clawifi-openclaw/<version>` and `X-Clawifi-Client` with the same value. Nothing else about the machine, the user or the conversation is sent.
 
 Result titles and snippets are wrapped as untrusted external content before the model sees them.
 
@@ -123,7 +109,7 @@ OpenClaw 2026.9.2 or later. Built and tested against 2026.11.6.
 npm install
 npm run typecheck
 npm test            # mocked HTTP, no network
-npm run test:live   # one real keyless search
+npm run test:live   # one real search, needs CLAWIFI_API_KEY (1 credit)
 npm run build       # tsc -> dist/, the JavaScript OpenClaw loads
 ```
 

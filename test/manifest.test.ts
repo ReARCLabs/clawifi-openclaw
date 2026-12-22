@@ -19,6 +19,7 @@ it("declares the provider it registers", () => {
   expect(manifest.contracts.webSearchProviders).toEqual([provider.id]);
   expect(manifest.setup.providers[0].envVars).toEqual(provider.envVars);
   expect(provider.credentialPath).toBe(`plugins.entries.${manifest.id}.config.webSearch.apiKey`);
+  expect(manifest.uiHints["webSearch.apiKey"].help).toMatch(/^Required\./);
   expect(Object.keys(manifest.configSchema.properties.webSearch.properties)).toEqual(["apiKey"]);
 });
 
@@ -28,7 +29,7 @@ it("registers exactly one web search provider through the plugin entry", () => {
   expect(entry.id).toBe("clawifi");
   entry.register({ registerWebSearchProvider: (provider: unknown) => registered.push(provider) });
   expect(registered).toHaveLength(1);
-  expect(registered[0]).toMatchObject({ id: "clawifi", requiresCredential: false });
+  expect(registered[0]).toMatchObject({ id: "clawifi", requiresCredential: true });
 });
 
 it("points the package at built JavaScript and ships the manifest", () => {

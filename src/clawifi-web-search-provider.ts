@@ -25,32 +25,32 @@ const ClawifiSearchSchema = {
     query: { type: "string", description: "Search query string (at most 500 characters)." },
     count: {
       type: "integer",
-      description: "Number of results to return (1-10). Without an API key at most 3 come back.",
+      description: "Number of results to return (1-10).",
       minimum: 1,
       maximum: 10,
     },
     freshness: {
       type: "string",
       enum: [...CLAWIFI_TIME_RANGES],
-      description: 'Only recent results: "day", "week", "month" or "year". Needs an API key.',
+      description: 'Only recent results: "day", "week", "month" or "year".',
     },
     include_domains: {
       type: "array",
       items: { type: "string" },
-      description: 'Only results from these domains, e.g. ["docs.python.org"]. Needs an API key.',
+      description: 'Only results from these domains, e.g. ["docs.python.org"].',
     },
     exclude_domains: {
       type: "array",
       items: { type: "string" },
-      description: "Drop results from these domains. Needs an API key.",
+      description: "Drop results from these domains.",
     },
     country: {
       type: "string",
-      description: 'Two-letter country code (ISO 3166-1), e.g. "us". Needs an API key.',
+      description: 'Two-letter country code (ISO 3166-1), e.g. "us".',
     },
     language: {
       type: "string",
-      description: 'Two-letter language code (ISO 639-1), e.g. "en". Needs an API key.',
+      description: 'Two-letter language code (ISO 639-1), e.g. "en".',
     },
   },
   required: ["query"],
@@ -61,11 +61,10 @@ export function createClawifiWebSearchProvider(): WebSearchProviderPlugin {
   return {
     id: CLAWIFI_PLUGIN_ID,
     label: "Clawifi",
-    hint: "Web search across several engines · works without a key · a free key adds filters",
+    hint: "Web search across several engines · date, domain, country and language filters",
     onboardingScopes: ["text-inference"],
-    // Search runs without a key (rate limited), so setup must not ask for one.
-    requiresCredential: false,
-    credentialLabel: "Clawifi API key (optional)",
+    requiresCredential: true,
+    credentialLabel: "Clawifi API key",
     envVars: [...CLAWIFI_ENV_VARS],
     placeholder: "clawifi_live_...",
     signupUrl: CLAWIFI_SIGNUP_URL,
@@ -83,8 +82,7 @@ export function createClawifiWebSearchProvider(): WebSearchProviderPlugin {
     createTool: (ctx) => ({
       description:
         "Search the web with Clawifi (several engines as one). Returns titles, URLs and snippets, with a date when " +
-        "the engine gives one. Without an API key: at most 3 results and no filters. With a key: up to 10 results, " +
-        "freshness, domain, country and language filters.",
+        "the engine gives one. Up to 10 results, with freshness, domain, country and language filters.",
       parameters: ClawifiSearchSchema,
       execute: async (args, context) => {
         context?.signal?.throwIfAborted();

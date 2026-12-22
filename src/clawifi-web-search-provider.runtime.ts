@@ -16,11 +16,9 @@ import {
 } from "openclaw/plugin-sdk/provider-web-search";
 import {
   buildClawifiSearchRequest,
-  CLAWIFI_KEYLESS_MAX_RESULTS,
   CLAWIFI_QUERY_MAX_CHARS,
   CLAWIFI_SIGNUP_URL,
   CLAWIFI_TIME_RANGES,
-  ignoredKeylessFilters,
   parseClawifiSearchResponse,
   type ClawifiSearchInput,
   type ClawifiSearchOutcome,
@@ -31,7 +29,7 @@ const CREDENTIAL_PATH = "plugins.entries.clawifi.config.webSearch.apiKey";
 const DOCS_URL = "https://clawifi.dev/docs/search";
 const MAX_INCLUDE_DOMAINS = 20;
 const MAX_EXCLUDE_DOMAINS = 50;
-const GET_A_KEY = `A free Clawifi account has 1,000 credits a month: ${CLAWIFI_SIGNUP_URL} . Then set CLAWIFI_API_KEY in the Gateway environment or ${CREDENTIAL_PATH}.`;
+const MISSING_KEY_MESSAGE = `web_search (clawifi) needs an API key. Set CLAWIFI_API_KEY in the Gateway environment, or configure ${CREDENTIAL_PATH}. A free Clawifi account has 1,000 credits a month and needs no card: ${CLAWIFI_SIGNUP_URL}`;
 
 type ErrorPayload = { error: string; message: string; docs: string; retryAfterSeconds?: number };
 
@@ -88,7 +86,7 @@ function failurePayload(outcome: Extract<ClawifiSearchOutcome, { ok: false }>): 
     case "invalid_api_key":
       return errorPayload(
         "clawifi_invalid_api_key",
-        `Clawifi refused the API key${outcome.detail ? ` (${outcome.detail})` : ""}. Check CLAWIFI_API_KEY or ${CREDENTIAL_PATH}; remove the key to search without one. Keys: ${CLAWIFI_SIGNUP_URL}`,
+        `Clawifi refused the API key${outcome.detail ? ` (${outcome.detail})` : ""}. Check CLAWIFI_API_KEY or ${CREDENTIAL_PATH}. Keys: ${CLAWIFI_SIGNUP_URL}`,
       );
     case "out_of_credits":
       return errorPayload(
@@ -101,12 +99,6 @@ function failurePayload(outcome: Extract<ClawifiSearchOutcome, { ok: false }>): 
         `Clawifi search is rate limited${outcome.detail ? ` (${outcome.detail})` : ""}.${wait}`,
         outcome.retryAfterSeconds,
       );
-    case "keyless_limit":
-      return errorPayload(
-        "clawifi_keyless_limit",
-        `Clawifi search without an API key is limited to 12 calls a minute and 50 a day per address, and that limit is reached.${wait} ${GET_A_KEY}`,
-        outcome.retryAfterSeconds,
-      );
   }
 }
 
@@ -115,6 +107,10 @@ export async function executeClawifiSearch(
   searchConfig: Record<string, unknown> | undefined,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  const apiKey = resolveApiKey(searchConfig);
+  if (!apiKey) {
+    return errorPayload("missing_clawifi_api_key", MISSING_KEY_MESSAGE);
+  }
   const query = readStringParam(args, "query", { required: true }).trim();
   if (query.length > CLAWIFI_QUERY_MAX_CHARS) {
     return errorPayload(
@@ -138,7 +134,6 @@ export async function executeClawifiSearch(
     return language.error;
   }
 
-  const apiKey = resolveApiKey(searchConfig);
   const count = resolveSearchCount(args.count ?? searchConfig?.maxResults, DEFAULT_SEARCH_COUNT);
   const input: ClawifiSearchInput = {
     query,
@@ -150,20 +145,12 @@ export async function executeClawifiSearch(
     country: country.value,
     language: language.value,
   };
-  const ignoredFilters = ignoredKeylessFilters(input);
-  // Only when the caller asked for more than a keyless search returns: a default-count search carries no notice.
-  const askedBeyondKeyless = !apiKey && resolveSearchCount(args.count, 1) > CLAWIFI_KEYLESS_MAX_RESULTS;
 
-  // Keyless results never depend on count above 3 or on filters; only the notice does, so that is what the key carries.
   const cacheKey = buildSearchCacheKey([
     "clawifi",
-    apiKey ? `keyed-${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}` : "keyless",
-    apiKey ? count : Math.min(count, CLAWIFI_KEYLESS_MAX_RESULTS),
-    JSON.stringify(
-      apiKey
-        ? [timeRange, input.includeDomains, input.excludeDomains, input.country, input.language]
-        : [ignoredFilters, askedBeyondKeyless],
-    ),
+    `keyed-${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`,
+    count,
+    JSON.stringify([timeRange, input.includeDomains, input.excludeDomains, input.country, input.language]),
     query,
   ]);
   const cacheTtlMs = resolveSearchCacheTtlMs(searchConfig);
@@ -181,29 +168,17 @@ export async function executeClawifiSearch(
       init: request.init,
       ...(signal ? { signal } : {}),
     },
-    (response) => parseClawifiSearchResponse(request.mode, response, count),
+    (response) => parseClawifiSearchResponse(response, count),
   );
   signal?.throwIfAborted();
   if (!outcome.ok) {
     return failurePayload(outcome); // never cached
   }
 
-  const notices: string[] = [];
-  if (outcome.mode === "keyless") {
-    if (askedBeyondKeyless) {
-      notices.push(`Without an API key Clawifi returns at most ${CLAWIFI_KEYLESS_MAX_RESULTS} results.`);
-    }
-    if (ignoredFilters.length > 0) {
-      notices.push(`Not applied without an API key: ${ignoredFilters.join(", ")}.`);
-    }
-    if (notices.length > 0) {
-      notices.push(GET_A_KEY);
-    }
-  }
   const payload: Record<string, unknown> = {
     query,
     provider: "clawifi",
-    mode: outcome.mode,
+    mode: "keyed",
     count: outcome.results.length,
     tookMs: Date.now() - start,
     externalContent: { untrusted: true, source: "web_search", provider: "clawifi", wrapped: true },
@@ -215,8 +190,6 @@ export async function executeClawifiSearch(
       siteName: resolveSiteName(result.url) || undefined,
     })),
     ...(outcome.creditsCharged !== undefined ? { creditsCharged: outcome.creditsCharged } : {}),
-    ...(ignoredFilters.length > 0 ? { ignoredFilters } : {}),
-    ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),
   };
   writeCachedSearchPayload(cacheKey, payload, cacheTtlMs);
   return payload;
