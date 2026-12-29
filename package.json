@@ -47,7 +47,7 @@
     ],
     "install": {
       "npmSpec": "@clawifi/openclaw-search",
-      "clawhubSpec": "clawifi/openclaw-search",
+      "clawhubSpec": "@clawifi/openclaw-search",
       "defaultChoice": "clawhub",
       "minHostVersion": ">=2026.9.2"
     },

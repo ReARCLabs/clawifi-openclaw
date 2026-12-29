@@ -41,7 +41,7 @@ Set `webSearch.baseUrl` beside `apiKey`, or `CLAWIFI_API_BASE` in the Gateway en
 ## Install
 
 ```bash
-openclaw plugins install clawhub:clawifi/openclaw-search
+openclaw plugins install clawhub:@clawifi/openclaw-search
 # or from npm
 openclaw plugins install npm:@clawifi/openclaw-search
 ```

@@ -51,3 +51,12 @@ it("has every field the host checks on a web search provider", () => {
     "https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin",
   );
 });
+
+it("names the package as ClawHub and npm list it, scope included", () => {
+  // ClawHub answers "Package not found" for the name without its @
+  expect(pkg.openclaw.install).toMatchObject({ clawhubSpec: pkg.name, npmSpec: pkg.name });
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const named = [...readme.matchAll(/plugins install (?:clawhub|npm):(\S+)/g)].map((match) => match[1]);
+  expect(named.length).toBeGreaterThan(1);
+  expect(new Set(named)).toEqual(new Set([pkg.name]));
+});
