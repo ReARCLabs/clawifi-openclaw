@@ -1,7 +1,7 @@
 // Clawifi HTTP layer: builds the search request and reads the answer.
 // No OpenClaw imports here, so it is unit-tested with plain Response objects.
 //
-// One route: POST https://api.clawifi.dev/search/free (REST, Bearer key, 1 credit, filters, up to 50 results).
+// One route: POST /search/free on https://api.clawifi.dev, or on the configured base URL (REST, Bearer key, 1 credit, filters, up to 50 results).
 // Every call needs an API key; the provider answers without a request when none is set.
 
 import { CLIENT_LABEL } from "./version.js";
@@ -21,6 +21,7 @@ export type ClawifiSearchInput = {
   query: string;
   count: number;
   apiKey: string;
+  baseUrl?: string;
   timeRange?: ClawifiTimeRange;
   includeDomains?: string[];
   excludeDomains?: string[];
@@ -40,7 +41,7 @@ export type ClawifiSearchResult = {
   publishedAt?: string;
 };
 
-export type ClawifiFailureCode = "invalid_api_key" | "out_of_credits" | "rate_limited";
+export type ClawifiFailureCode = "invalid_api_key" | "out_of_credits" | "rate_limited" | "search_failed";
 
 export type ClawifiSearchOutcome =
   | {
@@ -77,7 +78,7 @@ export function buildClawifiSearchRequest(input: ClawifiSearchInput): ClawifiHtt
   if (input.country) body.country = input.country;
   if (input.language) body.language = input.language;
   return {
-    url: `${CLAWIFI_API_BASE_URL}/search/free`,
+    url: `${input.baseUrl ?? CLAWIFI_API_BASE_URL}/search/free`,
     init: {
       method: "POST",
       headers: {
@@ -118,10 +119,15 @@ export async function parseClawifiSearchResponse(
   if (!isRecord(payload)) {
     throw new ClawifiApiError("Clawifi API returned malformed JSON", response.status);
   }
+  const results = readResults(payload.results, count);
+  if (payload.success === false && results.length === 0) {
+    // no engine answered: "no results" would tell the agent that there is nothing to find
+    return { ok: false, code: "search_failed", detail: firstError(payload.errors) };
+  }
   const charged = Number(response.headers.get("x-clawifi-credits-charged"));
   return {
     ok: true,
-    results: readResults(payload.results, count),
+    results,
     cacheHit: payload.cache_hit === true,
     ...(response.headers.has("x-clawifi-credits-charged") && Number.isFinite(charged)
       ? { creditsCharged: charged }
@@ -155,6 +161,15 @@ function readResults(value: unknown, count: number): ClawifiSearchResult[] {
     }
   }
   return results;
+}
+
+function firstError(errors: unknown): string | undefined {
+  const first: unknown = Array.isArray(errors) ? errors[0] : undefined;
+  if (!isRecord(first)) {
+    return typeof first === "string" ? clip(first) : undefined;
+  }
+  const text = first.message ?? first.code;
+  return typeof text === "string" ? clip(text) : undefined;
 }
 
 function restErrorMessage(payload: unknown): string | undefined {

@@ -21,6 +21,11 @@
       "help": "Required. Paste your key here or set the CLAWIFI_API_KEY env var. A search costs 1 credit. A free account has 1,000 credits a month and needs no card: https://clawifi.dev/?utm_source=openclaw&utm_medium=integration&utm_campaign=clawhub-plugin",
       "sensitive": true,
       "placeholder": "clawifi_live_..."
+    },
+    "webSearch.baseUrl": {
+      "label": "Clawifi API Base URL",
+      "help": "Only for a self-hosted Clawifi. Left out, the CLAWIFI_API_BASE env var is used, else https://api.clawifi.dev. Your API key is sent to this address.",
+      "advanced": true
     }
   },
   "contracts": {
@@ -44,6 +49,9 @@
         "properties": {
           "apiKey": {
             "type": ["string", "object"]
+          },
+          "baseUrl": {
+            "type": "string"
           }
         }
       }

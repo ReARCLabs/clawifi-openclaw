@@ -60,6 +60,10 @@ declare module "openclaw/plugin-sdk/provider-web-search" {
   export function resolveSearchCount(value: unknown, fallback: number): number;
   export function resolveSearchTimeoutSeconds(searchConfig?: Record<string, unknown>): number;
   export function resolveSiteName(url: string | undefined): string | undefined;
+  export function withSelfHostedWebSearchEndpoint<T>(
+    params: { url: string; timeoutSeconds: number; init: RequestInit; signal?: AbortSignal },
+    run: (response: Response) => Promise<T>,
+  ): Promise<T>;
   export function withTrustedWebSearchEndpoint<T>(
     params: { url: string; timeoutSeconds: number; init: RequestInit; signal?: AbortSignal },
     run: (response: Response) => Promise<T>,

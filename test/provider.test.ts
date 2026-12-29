@@ -46,6 +46,7 @@ const keyedBody = (results: Json[]) => ({ success: true, cache_hit: false, resul
 
 beforeEach(() => {
   vi.stubEnv("CLAWIFI_API_KEY", "");
+  vi.stubEnv("CLAWIFI_API_BASE", "");
   fetchMock = vi.spyOn(globalThis, "fetch");
 });
 afterEach(() => {
@@ -210,3 +211,47 @@ it("stops before the request when the call is already aborted", async () => {
   await expect(tool({ apiKey: KEY }).execute({ query: freshQuery("aborted") }, { signal: controller.signal })).rejects.toThrow();
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it("reports a failed search as an error and does not cache it", async () => {
+  fetchMock.mockImplementation(async () =>
+    Response.json({ success: false, results: [], errors: [{ code: "free_search_provider_failed", message: "No engine answered" }] }),
+  );
+  const args = { query: freshQuery("failed search") };
+  const payload = await tool({ apiKey: KEY }).execute(args);
+  expect(payload.error).toBe("clawifi_search_failed");
+  expect(String(payload.message)).toContain("No engine answered");
+  expect(payload.results).toBeUndefined();
+
+  fetchMock.mockImplementation(async () => Response.json(keyedBody([{ url: "https://one.test/", title: "One", snippet: "x" }])));
+  expect(await tool({ apiKey: KEY }).execute(args)).toMatchObject({ count: 1 });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it("sends the search to a configured base URL, on a private network too, and keeps its cache apart", async () => {
+  fetchMock.mockImplementation(async () => Response.json(keyedBody([{ url: "https://one.test/", title: "One", snippet: "x" }])));
+  const args = { query: freshQuery("base url") };
+  const own = (baseUrl: string) =>
+    tool({ config: { plugins: { entries: { clawifi: { config: { webSearch: { apiKey: KEY, baseUrl } } } } } } });
+  await own("http://127.0.0.1:8000/").execute(args);
+  expect(lastRequest().url).toBe("http://127.0.0.1:8000/search/free");
+  await tool({ apiKey: KEY }).execute(args);
+  expect(lastRequest().url).toBe("https://api.clawifi.dev/search/free");
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+
+  vi.stubEnv("CLAWIFI_API_BASE", "http://127.0.0.1:9000");
+  await tool({ apiKey: KEY }).execute(args);
+  expect(lastRequest().url).toBe("http://127.0.0.1:9000/search/free");
+  await own("http://127.0.0.1:8000").execute({ query: freshQuery("setting before env") });
+  expect(lastRequest().url).toBe("http://127.0.0.1:8000/search/free");
+});
+
+it.each(["clawifi.example", "ftp://clawifi.example", "https://user:pw@clawifi.example"])(
+  "refuses the base URL %s before any request",
+  async (baseUrl) => {
+    vi.stubEnv("CLAWIFI_API_BASE", baseUrl);
+    const payload = await tool({ apiKey: KEY }).execute({ query: freshQuery("bad base") });
+    expect(payload.error).toBe("invalid_clawifi_base_url");
+    expect(JSON.stringify(payload)).not.toContain("user:pw");
+    expect(fetchMock).not.toHaveBeenCalled();
+  },
+);

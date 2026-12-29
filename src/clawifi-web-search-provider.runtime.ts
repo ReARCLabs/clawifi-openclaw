@@ -10,12 +10,14 @@ import {
   resolveSearchCount,
   resolveSearchTimeoutSeconds,
   resolveSiteName,
+  withSelfHostedWebSearchEndpoint,
   withTrustedWebSearchEndpoint,
   wrapWebContent,
   writeCachedSearchPayload,
 } from "openclaw/plugin-sdk/provider-web-search";
 import {
   buildClawifiSearchRequest,
+  CLAWIFI_API_BASE_URL,
   CLAWIFI_QUERY_MAX_CHARS,
   CLAWIFI_SIGNUP_URL,
   CLAWIFI_TIME_RANGES,
@@ -26,6 +28,7 @@ import {
 } from "./clawifi-client.js";
 
 const CREDENTIAL_PATH = "plugins.entries.clawifi.config.webSearch.apiKey";
+const BASE_URL_PATH = "plugins.entries.clawifi.config.webSearch.baseUrl";
 const DOCS_URL = "https://clawifi.dev/docs/search";
 const MAX_INCLUDE_DOMAINS = 20;
 const MAX_EXCLUDE_DOMAINS = 50;
@@ -51,6 +54,26 @@ function resolveApiKey(searchConfig: Record<string, unknown> | undefined): strin
   return (
     readConfiguredSecretString(configured, CREDENTIAL_PATH) ?? readProviderEnvValue(["CLAWIFI_API_KEY"])
   );
+}
+
+/** The configured API address without a trailing slash; undefined for the hosted API, null when it is not a URL. */
+function resolveBaseUrl(searchConfig: Record<string, unknown> | undefined): string | undefined | null {
+  const scoped = searchConfig?.clawifi;
+  const configured =
+    typeof scoped === "object" && scoped !== null && !Array.isArray(scoped)
+      ? (scoped as Record<string, unknown>).baseUrl
+      : undefined;
+  const value =
+    (typeof configured === "string" && configured.trim()) || readProviderEnvValue(["CLAWIFI_API_BASE"]);
+  if (!value) {
+    return undefined;
+  }
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
+    return null;
+  }
+  const base = url.href.replace(/\/+$/, "");
+  return base === CLAWIFI_API_BASE_URL ? undefined : base;
 }
 
 function readDomains(value: unknown, limit: number): string[] {
@@ -99,6 +122,11 @@ function failurePayload(outcome: Extract<ClawifiSearchOutcome, { ok: false }>): 
         `Clawifi search is rate limited${outcome.detail ? ` (${outcome.detail})` : ""}.${wait}`,
         outcome.retryAfterSeconds,
       );
+    case "search_failed":
+      return errorPayload(
+        "clawifi_search_failed",
+        `The search did not run${outcome.detail ? ` (${outcome.detail})` : ""}, so this does not mean that there are no results. Try again in a moment.`,
+      );
   }
 }
 
@@ -110,6 +138,13 @@ export async function executeClawifiSearch(
   const apiKey = resolveApiKey(searchConfig);
   if (!apiKey) {
     return errorPayload("missing_clawifi_api_key", MISSING_KEY_MESSAGE);
+  }
+  const baseUrl = resolveBaseUrl(searchConfig);
+  if (baseUrl === null) {
+    return errorPayload(
+      "invalid_clawifi_base_url",
+      `${BASE_URL_PATH} (or CLAWIFI_API_BASE) must be an http(s) address such as https://clawifi.example.com.`,
+    );
   }
   const query = readStringParam(args, "query", { required: true }).trim();
   if (query.length > CLAWIFI_QUERY_MAX_CHARS) {
@@ -139,6 +174,7 @@ export async function executeClawifiSearch(
     query,
     count,
     apiKey,
+    baseUrl,
     timeRange,
     includeDomains: readDomains(args.include_domains, MAX_INCLUDE_DOMAINS),
     excludeDomains: readDomains(args.exclude_domains, MAX_EXCLUDE_DOMAINS),
@@ -149,6 +185,7 @@ export async function executeClawifiSearch(
   const cacheKey = buildSearchCacheKey([
     "clawifi",
     `keyed-${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`,
+    baseUrl,
     count,
     JSON.stringify([timeRange, input.includeDomains, input.excludeDomains, input.country, input.language]),
     query,
@@ -161,7 +198,9 @@ export async function executeClawifiSearch(
 
   const request = buildClawifiSearchRequest(input);
   const start = Date.now();
-  const outcome = await withTrustedWebSearchEndpoint(
+  // the operator's own server may be on a private network, which the hosted API's guard refuses
+  const withEndpoint = baseUrl ? withSelfHostedWebSearchEndpoint : withTrustedWebSearchEndpoint;
+  const outcome = await withEndpoint(
     {
       url: request.url,
       timeoutSeconds: resolveSearchTimeoutSeconds(searchConfig),

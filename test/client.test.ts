@@ -105,6 +105,17 @@ describe("parseClawifiSearchResponse", () => {
     expect(outcome).toMatchObject({ ok: true, results: [] });
   });
 
+  it("tells a failed search from one that found nothing", async () => {
+    const failed = await parseClawifiSearchResponse(
+      json({ success: false, results: [], errors: [{ code: "free_search_provider_failed", message: "No engine answered" }] }),
+      5,
+    );
+    expect(failed).toEqual({ ok: false, code: "search_failed", detail: "No engine answered" });
+    const partly = await parseClawifiSearchResponse(json({ ...body, success: false, errors: [{ code: "x" }] }), 5);
+    expect(partly).toMatchObject({ ok: true });
+    expect(await parseClawifiSearchResponse(json({ success: true, results: [] }), 5)).toMatchObject({ ok: true, results: [] });
+  });
+
   const refusal = (status: number, message: string, headers?: Record<string, string>, details: Record<string, unknown> = {}) =>
     json({ detail: message, error: { code: "http_error", message, details, retryable: false } }, { status, headers });
 

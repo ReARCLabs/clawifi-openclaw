@@ -34,6 +34,10 @@ or store it in the plugin config (a SecretRef object works too):
 
 The plugin reads only its own key. The shared `tools.web.search.apiKey` is never sent to Clawifi.
 
+### Self-hosted Clawifi
+
+Set `webSearch.baseUrl` beside `apiKey`, or `CLAWIFI_API_BASE` in the Gateway environment, to send the searches (and your key) to your own server. It may be on a private network.
+
 ## Install
 
 ```bash
@@ -42,7 +46,11 @@ openclaw plugins install clawhub:clawifi/openclaw-search
 openclaw plugins install npm:@clawifi/openclaw-search
 ```
 
-OpenClaw asks you to accept the plugin's capabilities (it registers one web search provider); in a script, add `--accept-capabilities`.
+OpenClaw asks you to accept the plugin's capabilities (it registers one web search provider) and, for the npm package, to confirm the source. In a script, answer with flags:
+
+```bash
+openclaw plugins install npm:@clawifi/openclaw-search --accept-capabilities --force
+```
 
 Then choose Clawifi as the search provider. This also asks for the key if none is set:
 
@@ -88,13 +96,15 @@ Problems the agent or operator can act on come back as a payload with `error`, `
 | `clawifi_invalid_api_key` | Clawifi refused the key |
 | `clawifi_out_of_credits` | The account has no credits left |
 | `clawifi_rate_limited` | The plan's rate limit is reached; `retryAfterSeconds` says how long to wait |
+| `clawifi_search_failed` | No search engine answered, so nothing is known about results. Never cached |
+| `invalid_clawifi_base_url` | The configured base URL is not an http(s) address. No request was made |
 | `invalid_freshness`, `invalid_country`, `invalid_language`, `query_too_long` | A parameter was refused before any request |
 
 Server errors are thrown, so OpenClaw reports them as a failed tool call.
 
 ## What the plugin sends
 
-- One `POST https://api.clawifi.dev/search/free` with the query, the filters and the key as a Bearer token.
+- One `POST https://api.clawifi.dev/search/free` (or your own base URL) with the query, the filters and the key as a Bearer token.
 - It carries `User-Agent: clawifi-openclaw/<version>` and `X-Clawifi-Client` with the same value. Nothing else about the machine, the user or the conversation is sent.
 
 Result titles and snippets are wrapped as untrusted external content before the model sees them.
